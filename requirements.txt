@@ -2,3 +2,6 @@ PySide6
 Pillow>=10.1
 comtypes; sys_platform == "win32"
 pyobjc-framework-Cocoa; sys_platform == "darwin"
+psycopg[binary]>=3.2
+python-dotenv>=1.0
+certifi

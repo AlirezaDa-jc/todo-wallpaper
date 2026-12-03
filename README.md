@@ -102,15 +102,36 @@ The application will generate the Todo wallpaper and apply all selected wallpape
 
 ### 4. Edit your Todos
 
-Open `todos.txt` and add, remove, or edit tasks.
+Click **Edit Todos** to add, edit, or delete tasks. When adding a task, check **Local only** to keep it in this computer's `todos.txt`. Leave it unchecked to save the task in Neon. Editing an existing task keeps it in its original location. The wallpaper shows both kinds of tasks and refreshes after saves and syncs while the Todo wallpaper is active.
 
-The Todo wallpaper will automatically update when the file changes.
+You can still edit the local `todos.txt` directly. Existing file entries remain local.
 
 ### 5. Restore your previous wallpapers
 
 Click **Revert Wallpapers** to restore the image that was on each affected display before Todo Wallpaper first changed it. Reapplying settings or editing `todos.txt` preserves the saved originals. Reverting pauses automatic updates until you click **Apply** again.
 
 Reconnect any unplugged displays before retrying a restore. On macOS, restoration covers desktop images exposed by the system for the current Space. Animated wallpapers and wallpaper rotation may need to be restored in System Settings.
+
+## Neon setup for online tasks
+
+Online tasks are optional. Local tasks work without a database connection.
+
+1. In a Neon project, use the SQL Editor as the database owner to create a dedicated Postgres login. Replace the placeholder with a unique, strong password.
+
+   ```sql
+   CREATE ROLE todo_wallpaper LOGIN PASSWORD 'replace-with-a-strong-password';
+   ```
+
+2. Run [`schema.sql`](schema.sql) in the same database. It creates the task table and grants the login access to that table.
+3. Create a `.env` file next to `main.py` on each computer and paste the Neon connection string for the `todo_wallpaper` login.
+
+   ```dotenv
+   TODO_DATABASE_URL='postgresql://todo_wallpaper:PASSWORD@HOST/DATABASE'
+   ```
+
+   Restart the app after editing the file. Git ignores `.env`. A `TODO_DATABASE_URL` already set in the process environment takes precedence. Leave the value blank to run with local tasks only.
+
+The app connects directly to Neon with TLS certificate verification. It syncs online tasks at launch, once a minute while running, and when you click **Sync online**. The last synced list is available offline. Online edits require a connection, and local edits stay local when Neon is unavailable.
 
 ## Project structure
 
