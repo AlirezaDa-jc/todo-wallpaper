@@ -23,6 +23,7 @@ from core.todo_renderer import (
     save_wallpaper,
 )
 from ui.monitor_card import MonitorCard
+from ui.todo_editor import TodoEditor
 
 
 class MainWindow(QMainWindow):
@@ -54,6 +55,7 @@ class MainWindow(QMainWindow):
         self.load_config()
         self.build_ui()
         self.start_watcher()
+        self.todo_manager.changed.connect(self.todos_changed)
 
     def load_config(self):
         try:
@@ -182,9 +184,9 @@ class MainWindow(QMainWindow):
 
         bottom_layout.addStretch()
 
-        open_button = QPushButton("Open todos.txt")
+        open_button = QPushButton("Edit Todos")
 
-        open_button.clicked.connect(self.todo_manager.open_file)
+        open_button.clicked.connect(self.edit_todos)
 
         bottom_layout.addWidget(open_button)
 
@@ -204,6 +206,14 @@ class MainWindow(QMainWindow):
         main_layout.addLayout(bottom_layout)
 
         self.refresh_cards()
+
+    def edit_todos(self):
+        editor = TodoEditor(self.todo_manager, self)
+        editor.exec()
+        editor.deleteLater()
+
+    def todos_changed(self):
+        self.check_todos(force=True)
 
     def todo_monitor_changed(
         self,
@@ -356,7 +366,7 @@ class MainWindow(QMainWindow):
 
         self.timer.start(CHECK_INTERVAL)
 
-    def check_todos(self):
+    def check_todos(self, force=False):
         if self.active_todo_monitor is None:
             return
 
@@ -366,7 +376,7 @@ class MainWindow(QMainWindow):
         except OSError:
             return
 
-        if modified == self.last_modified:
+        if not force and modified == self.last_modified:
             return
 
         self.last_modified = modified
