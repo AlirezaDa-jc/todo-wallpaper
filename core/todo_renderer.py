@@ -11,6 +11,7 @@ def load_font(size):
         Path(r"C:\Windows\Fonts\segoepr.ttf"),
         Path(r"C:\Windows\Fonts\comic.ttf"),
         Path(r"C:\Windows\Fonts\arial.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Apple Chancery.ttf"),
     ]
 
     for font_path in possible_fonts:
@@ -20,13 +21,14 @@ def load_font(size):
                 size,
             )
 
-    return ImageFont.load_default()
+    return ImageFont.load_default(size=size)
 
 
 def load_bold_font(size):
     possible_fonts = [
         Path(r"C:\Windows\Fonts\segoeuib.ttf"),
         Path(r"C:\Windows\Fonts\arialbd.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Apple Chancery.ttf"),
     ]
 
     for font_path in possible_fonts:
@@ -177,7 +179,7 @@ def save_wallpaper(image):
     return path
 
 
-def cleanup_old_wallpapers(keep=10):
+def cleanup_old_wallpapers(keep=10, protected_paths=()):
     if not OUTPUT_DIR.exists():
         return
     
@@ -187,7 +189,10 @@ def cleanup_old_wallpapers(keep=10):
         reverse=True,
     )
 
+    protected = {Path(path).resolve() for path in protected_paths}
     for old_file in files[keep:]:
+        if old_file.resolve() in protected:
+            continue
         try:
             old_file.unlink()
         except PermissionError:

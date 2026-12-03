@@ -18,6 +18,7 @@ todos.txt
 
 # IDE
 .vscode/
+.history/
 .idea/
 
 # Build artifacts

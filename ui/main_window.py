@@ -1,16 +1,13 @@
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtCore import QIODevice, QSaveFile, QTimer
 from PySide6.QtWidgets import (
-    QApplication,
     QCheckBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -18,15 +15,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from config import CONFIG_FILE
-from core.startup import is_startup_enabled, set_startup_enabled
-from core.todo_manager import TodoManager
+from config import CHECK_INTERVAL, CONFIG_FILE
+from core.startup import STARTUP_LABEL, is_startup_enabled, set_startup_enabled
 from core.todo_renderer import (
     cleanup_old_wallpapers,
     create_wallpaper,
     save_wallpaper,
 )
-from core.wallpaper import WallpaperManager
 from ui.monitor_card import MonitorCard
 
 
@@ -51,63 +46,47 @@ class MainWindow(QMainWindow):
         self.wallpapers = {}
         self.todo_monitor = 0
 
-        self.start_with_windows = False
-
+        self.previous_wallpapers = {}
+        self.active_todo_monitor = None
         self.last_modified = None
 
+        self.monitors = self.wallpaper_manager.get_monitors()
         self.load_config()
         self.build_ui()
         self.start_watcher()
 
     def load_config(self):
-        if not CONFIG_FILE.exists():
+        try:
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
             return
 
-        try:
-            data = json.loads(
-                CONFIG_FILE.read_text(
-                    encoding="utf-8",
-                )
-            )
+        self.wallpapers = data.get("wallpapers", {})
+        self.previous_wallpapers = data.get("previous_wallpapers", {})
+        self.active_todo_monitor = data.get("active_todo_monitor")
 
-            self.todo_monitor = data.get(
-                "todo_monitor",
-                0,
-            )
-
-            self.wallpapers = data.get(
-                "wallpapers",
-                {},
-            )
-
-            self.start_with_windows = data.get(
-                "start_with_windows",
-                False,
-            )
-
-
-        except (
-            json.JSONDecodeError,
-            OSError,
-        ):
-            self.todo_monitor = 0
-            self.wallpapers = {}
-            self.start_with_windows = False
+        selected = data.get("todo_monitor", 0)
+        if isinstance(selected, int) and 0 <= selected < len(self.monitors):
+            self.todo_monitor = selected
+        for index, monitor in enumerate(self.monitors):
+            if monitor.monitor_id == self.active_todo_monitor:
+                self.todo_monitor = index
+                break
 
     def save_config(self):
         data = {
             "todo_monitor": self.todo_monitor,
             "wallpapers": self.wallpapers,
-            "start_with_windows": self.start_with_windows,
+            "previous_wallpapers": self.previous_wallpapers,
+            "active_todo_monitor": self.active_todo_monitor,
         }
 
-        CONFIG_FILE.write_text(
-            json.dumps(
-                data,
-                indent=4,
-            ),
-            encoding="utf-8",
-        )
+        file = QSaveFile(str(CONFIG_FILE))
+        if not file.open(QIODevice.OpenModeFlag.WriteOnly):
+            raise OSError(file.errorString())
+        contents = json.dumps(data, indent=4).encode("utf-8")
+        if file.write(contents) != len(contents) or not file.commit():
+            raise OSError(file.errorString())
 
     def build_ui(self):
         central = QWidget()
@@ -156,16 +135,12 @@ class MainWindow(QMainWindow):
 
         monitor_layout.setSpacing(15)
 
-        screens = self.screen_list()
-
-        for index, screen in enumerate(screens):
-            geometry = screen.geometry()
-
+        for index, monitor in enumerate(self.monitors):
             card = MonitorCard(
                 index,
-                geometry.width(),
-                geometry.height(),
-                screen.name(),
+                monitor.width,
+                monitor.height,
+                monitor.device_name,
             )
 
             card.todo_radio.toggled.connect(
@@ -191,9 +166,9 @@ class MainWindow(QMainWindow):
 
         settings_layout = QVBoxLayout()
 
-        self.startup_checkbox = QCheckBox("Start with Windows")
+        self.startup_checkbox = QCheckBox(STARTUP_LABEL)
 
-        self.startup_checkbox.setChecked(self.start_with_windows)
+        self.startup_checkbox.setChecked(is_startup_enabled())
 
         settings_layout.addWidget(self.startup_checkbox)
 
@@ -213,6 +188,11 @@ class MainWindow(QMainWindow):
 
         bottom_layout.addWidget(open_button)
 
+        self.revert_button = QPushButton("Revert Wallpapers")
+        self.revert_button.setEnabled(bool(self.previous_wallpapers))
+        self.revert_button.clicked.connect(self.revert_wallpapers)
+        bottom_layout.addWidget(self.revert_button)
+
         apply_button = QPushButton("Apply")
 
         apply_button.setMinimumWidth(120)
@@ -224,9 +204,6 @@ class MainWindow(QMainWindow):
         main_layout.addLayout(bottom_layout)
 
         self.refresh_cards()
-
-    def screen_list(self):
-        return QApplication.screens()
 
     def todo_monitor_changed(
         self,
@@ -274,56 +251,42 @@ class MainWindow(QMainWindow):
         try:
             self.status_label.setText("Applying...")
 
-            self.start_with_windows = self.startup_checkbox.isChecked()
-
-            set_startup_enabled(self.start_with_windows)
-
-            todos = self.todo_manager.read()
-
-            screen = self.screen_list()[self.todo_monitor]
-
-            geometry = screen.geometry()
-
-            image = create_wallpaper(
-                todos,
-                geometry.width(),
-                geometry.height(),
-            )
-
-            todo_wallpaper = save_wallpaper(image)
-
-            self.wallpaper_manager.set_wallpaper(
-                self.todo_monitor,
-                todo_wallpaper,
-            )
-
-            for index in range(len(self.monitor_cards)):
+            todo_monitor = self.monitors[self.todo_monitor]
+            targets = {}
+            for index, monitor in enumerate(self.monitors):
                 if index == self.todo_monitor:
                     continue
+                path = self.wallpapers.get(str(index))
+                if path:
+                    if not Path(path).is_file():
+                        raise FileNotFoundError(f"Wallpaper for Monitor {index + 1} is missing: {path}")
+                    targets[monitor.monitor_id] = path
 
-                path = self.wallpapers.get(
-                    str(index),
-                    "",
-                )
+            targets[todo_monitor.monitor_id] = self.render_todo_wallpaper(todo_monitor)
 
-                if not path:
-                    continue
+            snapshots = {
+                monitor_id: self.wallpaper_manager.capture_wallpaper(monitor_id)
+                for monitor_id in targets
+                if monitor_id not in self.previous_wallpapers
+            }
 
-                wallpaper_path = Path(path)
+            startup_enabled = self.startup_checkbox.isChecked()
+            if startup_enabled != is_startup_enabled():
+                set_startup_enabled(startup_enabled)
 
-                if not wallpaper_path.exists():
-                    raise FileNotFoundError(
-                        f"Wallpaper for Monitor {index + 1} does not exist:\n{path}"
-                    )
+            for monitor_id, path in targets.items():
+                if monitor_id in snapshots:
+                    self.previous_wallpapers[monitor_id] = snapshots[monitor_id]
+                    try:
+                        self.save_config()
+                    except OSError:
+                        del self.previous_wallpapers[monitor_id]
+                        raise
+                self.wallpaper_manager.set_wallpaper(monitor_id, path)
 
-                self.wallpaper_manager.set_wallpaper(
-                    index,
-                    wallpaper_path,
-                )
-
+            self.active_todo_monitor = todo_monitor.monitor_id
             self.save_config()
-
-            cleanup_old_wallpapers()
+            self.cleanup_wallpapers()
 
             self.last_modified = self.todo_manager.modified_time()
 
@@ -338,6 +301,52 @@ class MainWindow(QMainWindow):
                 str(error),
             )
 
+        finally:
+            self.revert_button.setEnabled(bool(self.previous_wallpapers))
+
+    def revert_wallpapers(self):
+        try:
+            active_monitor = self.active_todo_monitor
+            self.active_todo_monitor = None
+            try:
+                self.save_config()
+            except OSError:
+                self.active_todo_monitor = active_monitor
+                raise
+
+            failures = []
+            for monitor_id, snapshot in list(self.previous_wallpapers.items()):
+                try:
+                    self.wallpaper_manager.restore_wallpaper(monitor_id, snapshot)
+                    del self.previous_wallpapers[monitor_id]
+                    try:
+                        self.save_config()
+                    except OSError:
+                        self.previous_wallpapers[monitor_id] = snapshot
+                        raise
+                except Exception as error:
+                    failures.append(str(error))
+
+            if failures:
+                raise RuntimeError("\n".join(failures))
+
+            self.status_label.setText("Previous wallpapers restored")
+
+        except Exception as error:
+            self.status_label.setText("Restore incomplete")
+            QMessageBox.warning(self, "Could not restore all wallpapers", str(error))
+
+        finally:
+            self.revert_button.setEnabled(bool(self.previous_wallpapers))
+
+    def render_todo_wallpaper(self, monitor):
+        image = create_wallpaper(self.todo_manager.read(), monitor.width, monitor.height)
+        return save_wallpaper(image)
+
+    def cleanup_wallpapers(self):
+        protected_paths = [snapshot["path"] for snapshot in self.previous_wallpapers.values()]
+        cleanup_old_wallpapers(protected_paths=protected_paths)
+
     def start_watcher(self):
         self.last_modified = self.todo_manager.modified_time()
 
@@ -345,9 +354,12 @@ class MainWindow(QMainWindow):
 
         self.timer.timeout.connect(self.check_todos)
 
-        self.timer.start(500)
+        self.timer.start(CHECK_INTERVAL)
 
     def check_todos(self):
+        if self.active_todo_monitor is None:
+            return
+
         try:
             modified = self.todo_manager.modified_time()
 
@@ -363,26 +375,17 @@ class MainWindow(QMainWindow):
 
     def update_todo_wallpaper(self):
         try:
-            screen = self.screen_list()[self.todo_monitor]
-
-            geometry = screen.geometry()
-
-            todos = self.todo_manager.read()
-
-            image = create_wallpaper(
-                todos,
-                geometry.width(),
-                geometry.height(),
+            monitor = next(
+                (monitor for monitor in self.wallpaper_manager.get_monitors()
+                 if monitor.monitor_id == self.active_todo_monitor),
+                None,
             )
+            if monitor is None:
+                raise RuntimeError("The Todo display is disconnected.")
 
-            wallpaper_path = save_wallpaper(image)
-
-            self.wallpaper_manager.set_wallpaper(
-                self.todo_monitor,
-                wallpaper_path,
-            )
-
-            cleanup_old_wallpapers()
+            wallpaper_path = self.render_todo_wallpaper(monitor)
+            self.wallpaper_manager.set_wallpaper(monitor.monitor_id, wallpaper_path)
+            self.cleanup_wallpapers()
 
             self.status_label.setText("Todo wallpaper updated")
 

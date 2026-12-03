@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
@@ -12,7 +13,7 @@ from ui.theme import apply_theme
 def main():
     app = QApplication(sys.argv)
 
-    app.setWindowIcon(QIcon("assets/icon.svg"))
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "assets" / "icon.svg")))
     app.setApplicationName("Todo Wallpaper")
     app.setApplicationDisplayName("Todo Wallpaper")
 

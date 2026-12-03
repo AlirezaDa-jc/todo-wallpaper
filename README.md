@@ -1,6 +1,6 @@
 ﻿# Todo Wallpaper
 
-A lightweight Windows desktop app that turns a simple `todos.txt` file into a Todo wallpaper and lets you configure wallpapers across multiple monitors.
+A lightweight Windows and macOS desktop app that turns a simple `todos.txt` file into a Todo wallpaper and lets you configure wallpapers across multiple monitors.
 
 ![Todo Wallpaper](desktop_screenshot.png)
 ![Todo App_Wallpaper](app_screenshot.png)
@@ -10,11 +10,11 @@ A lightweight Windows desktop app that turns a simple `todos.txt` file into a To
 * 🖥️ **Multi-monitor support**
 * 📝 Uses a simple `todos.txt` file as the Todo list
 * 🔄 Automatically updates the Todo wallpaper when `todos.txt` changes
-* 🎨 Automatically follows the Windows light/dark theme
+* 🎨 Automatically follows the system light/dark theme
 * 🖼️ Choose a custom wallpaper for each non-Todo monitor
 * 📐 Generates the Todo wallpaper using the actual monitor resolution
 * ⚙️ Saves monitor and wallpaper configuration
-* 🪟 Uses the native Windows Desktop Wallpaper API for reliable monitor targeting
+* ↩️ Restores your previous wallpapers across app restarts
 * 🧩 Modular Python/PySide6 architecture
 
 ## How it works
@@ -45,22 +45,16 @@ When `todos.txt` changes, the Todo wallpaper is automatically regenerated.
 
 ### Requirements
 
-* Windows 10/11
+* Windows 10/11 or macOS
 * Python 3.10+
 * PySide6
 * Pillow
-* comtypes
+* comtypes on Windows, PyObjC on macOS
 
 Install the dependencies:
 
 ```bash
 pip install -r requirements.txt
-```
-
-Or:
-
-```bash
-pip install PySide6 Pillow comtypes
 ```
 
 ## Running
@@ -112,6 +106,12 @@ Open `todos.txt` and add, remove, or edit tasks.
 
 The Todo wallpaper will automatically update when the file changes.
 
+### 5. Restore your previous wallpapers
+
+Click **Revert Wallpapers** to restore the image that was on each affected display before Todo Wallpaper first changed it. Reapplying settings or editing `todos.txt` preserves the saved originals. Reverting pauses automatic updates until you click **Apply** again.
+
+Reconnect any unplugged displays before retrying a restore. On macOS, restoration covers desktop images exposed by the system for the current Space. Animated wallpapers and wallpaper rotation may need to be restored in System Settings.
+
 ## Project structure
 
 ```text
@@ -120,12 +120,13 @@ todo-wallpaper/
 ├── main.py
 ├── config.py
 ├── requirements.txt
-├── todos.example.txt
 ├── README.md
 │
 ├── core/
 │   ├── __init__.py
 │   ├── wallpaper.py
+│   ├── wallpaper_macos.py
+│   ├── wallpaper_windows.py
 │   ├── todo_manager.py
 │   └── todo_renderer.py
 │
@@ -140,7 +141,7 @@ todo-wallpaper/
 
 Contains the application logic:
 
-* `wallpaper.py` — Windows monitor detection and wallpaper management
+* `wallpaper.py` — selects the macOS or Windows wallpaper backend
 * `todo_manager.py` — reading and monitoring `todos.txt`
 * `todo_renderer.py` — generating the Todo wallpaper
 
@@ -150,7 +151,7 @@ Contains the graphical interface:
 
 * `main_window.py` — main application window
 * `monitor_card.py` — individual monitor configuration cards
-* `theme.py` — Windows light/dark theme styling
+* `theme.py` — system light/dark theme styling
 
 ## Monitor handling
 
@@ -158,11 +159,11 @@ The application does not assume that the order of monitors returned by different
 
 Instead, it matches the physical monitor geometry reported by Windows with the monitor identifiers used by the Windows Desktop Wallpaper API.
 
-This allows wallpapers to be assigned to the intended physical displays without relying on hardcoded monitor-number mappings.
+On macOS, the app uses AppKit to enumerate displays and macOS display UUIDs to identify them.
 
 ## Configuration
 
-The application creates a local `config.json` containing the selected Todo monitor and wallpaper paths.
+The application creates a local `config.json` containing the selected Todo monitor, wallpaper paths, and saved restore information.
 
 This file is intentionally not tracked by Git because the paths are specific to each user's computer.
 
@@ -192,7 +193,8 @@ No special syntax is required.
 * **PySide6 / Qt**
 * **Pillow**
 * **Windows Desktop Wallpaper API**
-* **COM / `comtypes`**
+* **COM / `comtypes`** on Windows
+* **AppKit / PyObjC** on macOS
 
 ## License
 

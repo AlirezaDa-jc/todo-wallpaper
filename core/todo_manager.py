@@ -1,3 +1,6 @@
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
+
 from config import TODO_FILE
 
 
@@ -30,13 +33,4 @@ class TodoManager:
         return TODO_FILE.stat().st_mtime
 
     def open_file(self):
-        import ctypes
-
-        ctypes.windll.shell32.ShellExecuteW(
-            None,
-            "open",
-            str(TODO_FILE),
-            None,
-            None,
-            1,
-        )
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(TODO_FILE)))
