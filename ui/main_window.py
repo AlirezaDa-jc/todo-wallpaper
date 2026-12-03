@@ -1,12 +1,15 @@
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QIODevice, QSaveFile, QTimer
+from PySide6.QtCore import QIODevice, QSaveFile, Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -174,6 +177,10 @@ class MainWindow(QMainWindow):
 
         settings_layout.addWidget(self.startup_checkbox)
 
+        database_settings = QPushButton("Database Settings")
+        database_settings.clicked.connect(self.edit_database_settings)
+        settings_layout.addWidget(database_settings, alignment=Qt.AlignmentFlag.AlignLeft)
+
         main_layout.addLayout(settings_layout)
 
         bottom_layout = QHBoxLayout()
@@ -211,6 +218,39 @@ class MainWindow(QMainWindow):
         editor = TodoEditor(self.todo_manager, self)
         editor.exec()
         editor.deleteLater()
+
+    def edit_database_settings(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Database Settings")
+        dialog.setMinimumWidth(460)
+        layout = QVBoxLayout(dialog)
+
+        url_field = QLineEdit(self.todo_manager.database_url, dialog)
+        url_field.setEchoMode(QLineEdit.EchoMode.Password)
+        label = QLabel("&Database URL")
+        label.setBuddy(url_field)
+        layout.addWidget(label)
+        layout.addWidget(url_field)
+        layout.addWidget(QLabel("Leave blank to use local tasks only."))
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
+        )
+        layout.addWidget(buttons)
+        buttons.rejected.connect(dialog.reject)
+
+        def save():
+            try:
+                self.todo_manager.save_database_url(url_field.text())
+            except OSError as error:
+                QMessageBox.warning(dialog, "Could not save database settings", str(error))
+                return
+            dialog.accept()
+            self.status_label.setText("Database settings saved")
+
+        buttons.accepted.connect(save)
+        dialog.exec()
+        dialog.deleteLater()
 
     def todos_changed(self):
         self.check_todos(force=True)

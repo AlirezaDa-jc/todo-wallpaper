@@ -32,7 +32,8 @@ class TaskDialog(QDialog):
         layout.addWidget(self.text)
         self.local = QCheckBox("Local only")
         self.local.setChecked(todo.local if todo else False)
-        self.local.setEnabled(todo is None)
+        self.can_change_scope = todo is None or todo.local
+        self.local.setEnabled(self.can_change_scope)
         layout.addWidget(self.local)
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -57,8 +58,11 @@ class TaskDialog(QDialog):
                 self.manager.save_local(operation, self.todo, text)
                 self.accept()
             else:
-                online_todo = self.todo or Todo(self.new_online_id, text, False)
-                self.manager.save_online(operation, online_todo, text)
+                if self.todo is None or self.todo.local:
+                    online_todo = Todo(self.new_online_id, text, False)
+                    self.manager.save_online("add", online_todo, text)
+                else:
+                    self.manager.save_online(operation, self.todo, text)
                 self.pending = True
                 self.text.setEnabled(False)
                 self.local.setEnabled(False)
@@ -74,11 +78,20 @@ class TaskDialog(QDialog):
 
         self.pending = False
         if not error:
+            if self.todo and self.todo.local:
+                try:
+                    self.manager.save_local("delete", self.todo, "")
+                except (OSError, ValueError) as local_error:
+                    QMessageBox.warning(
+                        self,
+                        "Local copy kept",
+                        f"The task was saved online. The local copy could not be removed.\n\n{local_error}",
+                    )
             self.accept()
             return
 
         self.text.setEnabled(True)
-        self.local.setEnabled(self.todo is None)
+        self.local.setEnabled(self.can_change_scope)
         self.buttons.setEnabled(True)
         self.status.setText(error)
 

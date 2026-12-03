@@ -121,15 +121,14 @@ Online tasks are optional. Local tasks work without a database connection.
    ```sql
    CREATE ROLE todo_wallpaper LOGIN PASSWORD 'replace-with-a-strong-password';
    ```
-
 2. Run [`schema.sql`](schema.sql) in the same database. It creates the task table and grants the login access to that table.
-3. Create a `.env` file next to `main.py` on each computer and paste the Neon connection string for the `todo_wallpaper` login.
+3. Open **Database Settings** in Todo Wallpaper, paste the Neon connection string for the `todo_wallpaper` login into **Database URL**, and click **Save**.
 
-   ```dotenv
-   TODO_DATABASE_URL='postgresql://todo_wallpaper:PASSWORD@HOST/DATABASE'
+   ```text
+   postgresql://todo_wallpaper:PASSWORD@HOST/DATABASE
    ```
 
-   Restart the app after editing the file. Git ignores `.env`. A `TODO_DATABASE_URL` already set in the process environment takes precedence. Leave the value blank to run with local tasks only.
+   The app saves the URL in your local app data and starts syncing immediately. Clear the field and save to use local tasks only. Until you save the setting, the app can also read the `TODO_DATABASE_URL` environment variable or, when run from source, the project's `.env`.
 
 The app connects directly to Neon with TLS certificate verification. It syncs online tasks at launch, once a minute while running, and when you click **Sync online**. The last synced list is available offline. Online edits require a connection, and local edits stay local when Neon is unavailable.
 

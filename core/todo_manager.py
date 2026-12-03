@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -68,7 +69,7 @@ class OnlineTodos:
             return self.execute_query(psycopg, operation, todo, text)
         except psycopg.ProgrammingError as error:
             if error.sqlstate is None:
-                raise OnlineTodoError("TODO_DATABASE_URL could not be parsed. Check the connection string in .env.") from error
+                raise OnlineTodoError("Check the connection string in Database Settings.") from error
             raise OnlineTodoError(database_error_message(error)) from error
         except psycopg.Error as error:
             raise OnlineTodoError(database_error_message(error)) from error
@@ -135,17 +136,34 @@ class TodoManager(QObject):
     def __init__(self):
         super().__init__()
         self.ensure_file()
-        database_url = os.environ.get("TODO_DATABASE_URL")
-        if database_url is None:
-            env_file = Path(__file__).resolve().parent.parent / ".env"
-            database_url = dotenv_values(env_file, interpolate=False).get("TODO_DATABASE_URL")
-        database_url = (database_url or "").strip()
-        self.online = OnlineTodos(database_url) if database_url else None
-        self.online_status = "Set TODO_DATABASE_URL in .env to enable online tasks."
-        self.online_todos = []
         self.pending_jobs = {}
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
+        self.sync_timer = QTimer(self)
+        self.sync_timer.timeout.connect(self.refresh_online)
+        self.database_url_file = APP_DATA_DIR / "database-url.secret"
+        try:
+            database_url = self.database_url_file.read_text(encoding="utf-8")
+        except OSError:
+            database_url = os.environ.get("TODO_DATABASE_URL")
+            if database_url is None and not getattr(sys, "frozen", False):
+                env_file = Path(__file__).resolve().parent.parent / ".env"
+                database_url = dotenv_values(env_file, interpolate=False).get("TODO_DATABASE_URL")
+        self.configure_database((database_url or "").strip())
+
+    def save_database_url(self, database_url):
+        database_url = database_url.strip()
+        write_text(self.database_url_file, database_url)
+        if database_url != self.database_url:
+            self.configure_database(database_url)
+            self.changed.emit()
+
+    def configure_database(self, database_url):
+        self.database_url = database_url
+        self.sync_timer.stop()
+        self.online = OnlineTodos(database_url) if database_url else None
+        self.online_status = "Set the database URL in Settings to enable online tasks."
+        self.online_todos = []
         if self.online:
             key = hashlib.sha256(database_url.encode()).hexdigest()[:16]
             self.cache_file = APP_DATA_DIR / f"online-todos-{key}.json"
@@ -155,10 +173,9 @@ class TodoManager(QObject):
             except (OSError, ValueError, TypeError):
                 pass
             self.online_status = "Connecting to Neon…"
-            self.sync_timer = QTimer(self)
-            self.sync_timer.timeout.connect(self.refresh_online)
             self.sync_timer.start(60_000)
             self.refresh_online()
+        self.online_status_changed.emit(self.online_status)
 
     def ensure_file(self):
         TODO_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -202,18 +219,21 @@ class TodoManager(QObject):
 
     def save_online(self, operation, todo, text=""):
         if not self.online:
-            raise ValueError("Set TODO_DATABASE_URL in .env to save online tasks, then restart the app.")
+            raise ValueError("Set the database URL in Settings to save online tasks.")
         self.start_online_job(operation, todo, text)
 
     def start_online_job(self, operation, todo=None, text=""):
         job = OnlineJob(self.online, operation, todo, text)
-        self.pending_jobs[job.signals] = operation
+        self.pending_jobs[job.signals] = (self.online, operation)
         job.signals.finished.connect(self.finish_online_job)
         self.pool.start(job)
 
     @Slot(object, str)
     def finish_online_job(self, todos, error):
-        operation = self.pending_jobs.pop(self.sender())
+        online, operation = self.pending_jobs.pop(self.sender())
+        if online is not self.online:
+            self.refresh_online()
+            return
         self.online_status = error or "Online tasks synced"
         if todos is not None and todos != self.online_todos:
             self.online_todos = todos
